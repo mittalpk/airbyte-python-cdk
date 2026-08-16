@@ -1212,6 +1212,54 @@ def test_given_state_when_should_be_synced_then_use_cursor_value_to_filter():
     )
 
 
+def test_given_configured_lookback_window_when_should_be_synced_then_do_not_drop_records_within_lookback():
+    """
+    A configured lookback_window widens the outbound API request range (see
+    _calculate_lower_boundary_of_last_slice) but was not applied to should_be_synced's own
+    filter -- records the API correctly returned because of the lookback window were then
+    silently dropped here for falling below self.start. This is a regression test for that gap.
+    """
+    state_value = _SHOULD_BE_SYNCED_START + 5
+    lookback_window = timedelta(seconds=3)
+    cursor = ConcurrentCursor(
+        _A_STREAM_NAME,
+        _A_STREAM_NAMESPACE,
+        {_A_CURSOR_FIELD_KEY: state_value},
+        Mock(spec=MessageRepository),
+        Mock(spec=ConnectorStateManager),
+        EpochValueConcurrentStreamStateConverter(True),
+        CursorField(_A_CURSOR_FIELD_KEY),
+        _SLICE_BOUNDARY_FIELDS,
+        datetime.fromtimestamp(_SHOULD_BE_SYNCED_START, timezone.utc),
+        EpochValueConcurrentStreamStateConverter.get_end_provider(),
+        lookback_window,
+    )
+
+    # Without honoring the lookback window, this record (2 seconds before state_value) would be
+    # dropped by the should_be_synced filter, even though it's within the 3-second lookback
+    # window and the API was asked to return it.
+    assert (
+        cursor.should_be_synced(
+            Record(data={_A_CURSOR_FIELD_KEY: state_value - 2}, stream_name="test_stream")
+        )
+        == True
+    )
+    # A record before the lookback window entirely is still correctly filtered out.
+    assert (
+        cursor.should_be_synced(
+            Record(data={_A_CURSOR_FIELD_KEY: state_value - 4}, stream_name="test_stream")
+        )
+        == False
+    )
+    # A record at/after state_value is unaffected either way.
+    assert (
+        cursor.should_be_synced(
+            Record(data={_A_CURSOR_FIELD_KEY: state_value}, stream_name="test_stream")
+        )
+        == True
+    )
+
+
 def test_given_partitioned_state_without_slices_nor_start_when_should_be_synced_then_use_zero_value_to_filter():
     cursor = ConcurrentCursor(
         _A_STREAM_NAME,

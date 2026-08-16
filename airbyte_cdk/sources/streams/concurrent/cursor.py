@@ -570,7 +570,19 @@ class ConcurrentCursor(Cursor):
         except ValueError:
             self._log_for_record_without_cursor_value()
             return True
-        return self.start <= record_cursor_value <= self._end_provider()
+        return self._start_with_lookback() <= record_cursor_value <= self._end_provider()
+
+    def _start_with_lookback(self) -> CursorValueType:
+        """
+        The configured lookback_window is already applied when building the lower boundary
+        of outbound API request ranges (see _calculate_lower_boundary_of_last_slice), but
+        should_be_synced's own filter previously ignored it entirely -- records the API
+        correctly re-fetched because of the lookback window were then silently dropped here
+        for falling below self.start.
+        """
+        if self._lookback_window:
+            return self.start - self._lookback_window
+        return self.start
 
     def _log_for_record_without_cursor_value(self) -> None:
         if not self._should_be_synced_logger_triggered:
